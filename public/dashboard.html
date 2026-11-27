@@ -649,27 +649,122 @@ function renderGoals(d){
   const prog=Math.min(Math.round((actualRev/160000)*100),100);
   const goals=d.goals.length?d.goals:['Reduce debt down to zero','Achieve tax profitability','Reduce broken machine % to 0%','Achieve revenue forecast of £160,000'];
 
+  // Live progress object written by cacheDashboardData (computeGoalProgress_).
+  // Guarded so an older cache (no goalProgress field) still renders cleanly.
+  const gp=d.goalProgress||{};
+  const debt=gp.debt||null;                     // {start,current,target}
+  const pat=gp.profitAfterTax||null;            // {value,target}
+  const brk=gp.brokenMachines||null;            // {broken,active,pct} or null
+
+  // Derived states
+  const debtCleared=debt&&debt.current<=0;
+  const debtReducing=debt&&debt.current<debt.start;
+  const debtPctCleared=debt?(debt.start>0?Math.min(Math.max((debt.start-debt.current)/debt.start*100,0),100):(debt.current<=0?100:0)):0;
+  const patOn=pat&&pat.value>0;
+  const brkOn=brk&&brk.pct<=0;
+
   function goalStatus(txt){
-    if(txt.toLowerCase().includes('160')||txt.toLowerCase().includes('revenue forecast')){
+    const t=txt.toLowerCase();
+    if(t.includes('160')||t.includes('revenue forecast')){
       const badge=`<span class="gbadge ${onTarget?'on':'off'}">${onTarget?'↑ On target':'Behind target'}</span>`;
       const detail=`<span style="font-size:10px;color:var(--dim)">${fmt(Math.abs(revDiff))} ${onTarget?'ahead of':'behind'} schedule (expected ${fmt(expectedRev)} by today)</span>`;
+      return `<div class="goal-status">${badge}${detail}</div>`;
+    }
+    if(t.includes('debt')&&debt){
+      const on=debtCleared||debtReducing;
+      const badge=`<span class="gbadge ${debtCleared?'on':(debtReducing?'on':'off')}">${debtCleared?'✓ Cleared':(debtReducing?'↓ Reducing':'No progress')}</span>`;
+      const detail=`<span style="font-size:10px;color:var(--dim)">${fmt(debt.current)} remaining &middot; ${Math.round(debtPctCleared)}% cleared</span>`;
+      return `<div class="goal-status">${badge}${detail}</div>`;
+    }
+    if((t.includes('tax profit')||t.includes('profitab'))&&pat){
+      const badge=`<span class="gbadge ${patOn?'on':'off'}">${patOn?'↑ Profitable':'Not yet profitable'}</span>`;
+      const detail=`<span style="font-size:10px;color:var(--dim)">${fmt(Math.abs(pat.value))} after-tax ${patOn?'profit':'loss'}</span>`;
+      return `<div class="goal-status">${badge}${detail}</div>`;
+    }
+    if(t.includes('broken')&&brk){
+      const badge=`<span class="gbadge ${brkOn?'on':'off'}">${brkOn?'✓ 0% broken':brk.pct.toFixed(1)+'% broken'}</span>`;
+      const detail=`<span style="font-size:10px;color:var(--dim)">${brk.broken} of ${brk.active} machines &middot; target 0%</span>`;
       return `<div class="goal-status">${badge}${detail}</div>`;
     }
     return '';
   }
 
-  document.getElementById('goals-content').innerHTML=`
-    <div class="slabel">2026 Annual Goals</div>
-    <div class="goals-list">
-      ${goals.map((g,i)=>{
-        const txt=g.replace(/^\d+\.\s*/,'');
-        return `<div class="goal">
-          <div class="goal-top"><div class="goal-n">${i+1}</div><div class="goal-text">${txt}</div></div>
-          ${goalStatus(txt)}
-        </div>`;
-      }).join('')}
-    </div>
-    <div style="margin-top:16px">
+  // Reusable progress card matching the revenue-goal treatment.
+  // fillPct green bar, optional faint target marker, headline figure, status line.
+  function progCard(opts){
+    const marker=(opts.markerPct!=null)?`<div style="position:absolute;top:-3px;left:${Math.min(Math.max(opts.markerPct,0),100).toFixed(1)}%;width:2px;height:12px;background:var(--faint);border-radius:1px;transform:translateX(-50%)"></div>`:'';
+    const barColor=opts.good?'var(--green)':'var(--red)';
+    return `<div style="margin-top:16px">
+      <div class="slabel">${opts.title}</div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <span style="font-size:12px;color:var(--muted)">${opts.targetLabel}</span>
+          <span style="font-family:'Syne',sans-serif;font-size:16px;font-weight:700;color:${opts.good?'var(--green-lt)':'var(--red)'}">${opts.figure}</span>
+        </div>
+        <div style="position:relative;background:#1e2420;border-radius:3px;height:6px;margin-bottom:8px">
+          <div style="background:${barColor};height:6px;border-radius:3px;width:${Math.min(Math.max(opts.fillPct,0),100)}%;transition:width .6s"></div>
+          ${marker}
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--dim)">
+          <span>${opts.leftNote}</span>
+          ${opts.rightNote?`<span style="color:var(--faint)">${opts.rightNote}</span>`:''}
+        </div>
+        ${opts.statusNote?`<div style="font-size:10px;margin-top:6px;color:${opts.good?'var(--green-lt)':'var(--red)'}">${opts.statusNote}</div>`:''}
+      </div>
+    </div>`;
+  }
+
+  // ── Goal 1: Reduce Debt to Zero ───────────────────────────────
+  let debtCard='';
+  if(debt){
+    debtCard=progCard({
+      title:'Debt Reduction Progress',
+      targetLabel:'£0 target'+(debt.start>0?' (from '+fmt(debt.start)+')':''),
+      figure:fmt(debt.current),
+      good:debtCleared||debtReducing,
+      fillPct:debtPctCleared,
+      leftNote:Math.round(debtPctCleared)+'% cleared',
+      rightNote:'remaining '+fmt(debt.current),
+      statusNote:debtCleared?'✓ Debt cleared':(debtReducing?'↓ '+fmt(debt.start-debt.current)+' repaid so far':'No reduction yet')
+    });
+  }
+
+  // ── Goal 2: Achieve Tax Profitability (target: anything over £0) ─
+  let patCard='';
+  if(pat){
+    // Bar is attainment of the break-even goal: full green once profitable.
+    patCard=progCard({
+      title:'Tax Profitability',
+      targetLabel:'Break-even (£0) target',
+      figure:(pat.value<0?'-':'')+fmt(Math.abs(pat.value)),
+      good:patOn,
+      fillPct:patOn?100:0,
+      markerPct:null,
+      leftNote:'Profit after tax (YTD)',
+      rightNote:patOn?'above break-even':'below break-even',
+      statusNote:patOn?'↑ '+fmt(pat.value)+' above break-even':'↓ '+fmt(Math.abs(pat.value))+' short of break-even'
+    });
+  }
+
+  // ── Goal 3: Reduce Broken Machine % to 0% ─────────────────────
+  let brkCard='';
+  if(brk){
+    const workingPct=Math.min(Math.max(100-brk.pct,0),100);
+    brkCard=progCard({
+      title:'Fleet Health (Broken Machines)',
+      targetLabel:'0% broken target',
+      figure:brk.pct.toFixed(1)+'%',
+      good:brkOn,
+      fillPct:workingPct,          // green bar = % of active fleet not broken
+      markerPct:100,               // target = 100% working / 0% broken
+      leftNote:workingPct.toFixed(0)+'% of fleet working',
+      rightNote:'▾ target 100%',
+      statusNote:brkOn?'✓ No broken machines':'↓ '+brk.broken+' of '+brk.active+' active machines broken'
+    });
+  }
+
+  // ── Goal 4: Revenue forecast £160,000 (unchanged treatment) ────
+  const revCard=`<div style="margin-top:16px">
       <div class="slabel">Revenue Goal Progress</div>
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
@@ -689,6 +784,22 @@ function renderGoals(d){
         </div>
       </div>
     </div>`;
+
+  document.getElementById('goals-content').innerHTML=`
+    <div class="slabel">2026 Annual Goals</div>
+    <div class="goals-list">
+      ${goals.map((g,i)=>{
+        const txt=g.replace(/^\d+\.\s*/,'');
+        return `<div class="goal">
+          <div class="goal-top"><div class="goal-n">${i+1}</div><div class="goal-text">${txt}</div></div>
+          ${goalStatus(txt)}
+        </div>`;
+      }).join('')}
+    </div>
+    ${debtCard}
+    ${patCard}
+    ${brkCard}
+    ${revCard}`;
 }
 
 const PRICES={
